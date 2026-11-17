@@ -1,0 +1,90 @@
+## Builds the iOS plugins the game needs from godot-sdk-integrations/godot-ios-plugins
+## (InAppStore for the full game purchase, GameCenter for boards and
+## achievements, iCloud for the player's progress in their cloud) against
+## our Godot version's headers, on a Mac runner.
+## Run by hand (Actions > Build iOS plugins > Run workflow). The .gdip files
+## and xcframeworks to put in ios/plugins/ come out as the artifact
+## "ios-plugins", and also as base64 between the BEGIN/END lines of the
+## "Print them" step, for when only the log can be read
+## (tools/release/ios_plugins_from_log.py; docs/release_setup.md).
+name: Build iOS plugins
+
+on:
+  workflow_dispatch:
+    inputs:
+      godot_tag:
+        description: Godot tag the game is exported with
+        default: 4.7.2-stable
+      plugins:
+        description: Plugins to build (space separated)
+        default: inappstore gamecenter icloud
+      runner:
+        description: Mac runner image
+        default: macos-15
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Get the plugin sources and Godot
+        run: |
+          git clone --depth 1 https://github.com/godot-sdk-integrations/godot-ios-plugins gip
+          rm -rf gip/godot
+          git clone --depth 1 --branch "${{ inputs.godot_tag }}" https://github.com/godotengine/godot gip/godot
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install SCons
+        run: python -m pip install scons
+
+      - name: Generate the Godot headers
+        working-directory: gip/godot
+        run: |
+          # Only the generated headers are needed: run the iOS build long
+          # enough to write them, then stop it.
+          scons platform=ios target=template_release -j3 &
+          PID=$!
+          for i in $(seq 1 120); do
+            sleep 5
+            if [ -f core/version_generated.gen.h ] && [ -f core/object/gdvirtual.gen.h ] && [ -f core/disabled_classes.gen.h ] && [ $i -ge 36 ]; then break; fi
+          done
+          kill $PID || true
+          sleep 3
+          pkill -f scons || true
+          find . -name '*.gen.h' | wc -l
+
+      - name: Build the plugins
+        working-directory: gip
+        run: |
+          mkdir -p out
+          for lib in ${{ inputs.plugins }}; do
+            ./scripts/generate_xcframework.sh $lib release 4.0
+            ./scripts/generate_xcframework.sh $lib release_debug 4.0
+            mv bin/$lib.release_debug.xcframework out/$lib.debug.xcframework
+            mv bin/$lib.release.xcframework out/$lib.release.xcframework
+            cp plugins/$lib/$lib.gdip out/
+          done
+          git rev-parse HEAD > out/SOURCE_COMMIT.txt
+          echo "${{ inputs.godot_tag }}" > out/GODOT_TAG.txt
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-plugins
+          path: gip/out/
+          retention-days: 14
+          if-no-files-found: error
+
+
+      - name: Print them
+        working-directory: gip/out
+        run: |
+          tar czf ../ios-plugins.tgz .
+          ls -la ../ios-plugins.tgz
+          shasum -a 256 ../ios-plugins.tgz
+          echo "BEGIN-IOS-PLUGINS"
+          base64 -b 76 -i ../ios-plugins.tgz
+          echo "END-IOS-PLUGINS"
