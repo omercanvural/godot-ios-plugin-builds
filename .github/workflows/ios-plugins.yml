@@ -1,7 +1,9 @@
 ## Builds the iOS plugins the game needs from godot-sdk-integrations/godot-ios-plugins
 ## (InAppStore for the full game purchase, GameCenter for boards and
-## achievements, iCloud for the player's progress in their cloud) against
-## our Godot version's headers, on a Mac runner.
+## achievements, iCloud for the player's progress in their cloud) and our own
+## from plugins/ here (storereview: the App Store's rating card; mp4clip:
+## flight clips as MP4, the twin of the game's Android plugin) against our
+## Godot version's headers, on a Mac runner.
 ## Run by hand (Actions > Build iOS plugins > Run workflow). The .gdip files
 ## and xcframeworks to put in ios/plugins/ come out as the artifact
 ## "ios-plugins", and also as base64 between the BEGIN/END lines of the
@@ -17,7 +19,10 @@ on:
         default: 4.7.2-stable
       plugins:
         description: Plugins to build (space separated)
-        default: inappstore gamecenter icloud
+        default: inappstore gamecenter icloud storereview mp4clip
+      source_commit:
+        description: godot-ios-plugins commit to build from
+        default: caafb2c
       runner:
         description: Mac runner image
         default: macos-15
@@ -27,11 +32,23 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     steps:
+      - uses: actions/checkout@v4
+
       - name: Get the plugin sources and Godot
         run: |
-          git clone --depth 1 https://github.com/godot-sdk-integrations/godot-ios-plugins gip
+          git clone https://github.com/godot-sdk-integrations/godot-ios-plugins gip
+          # The commit the vendored plugins were built from (2026-11-17), so
+          # a rebuild of one keeps the API the game was written against.
+          git -C gip checkout "${{ inputs.source_commit }}"
           rm -rf gip/godot
           git clone --depth 1 --branch "${{ inputs.godot_tag }}" https://github.com/godotengine/godot gip/godot
+          # Our own plugins build the same way: put them beside the others
+          # and let the SConstruct's plugin list take their names.
+          cp -R plugins/* gip/plugins/
+          for own in $(ls plugins); do
+            sed -i '' "s/'photo_picker'/'photo_picker', '$own'/" gip/SConstruct
+          done
+          grep -n "EnumVariable('plugin'" gip/SConstruct
 
       - uses: actions/setup-python@v5
         with:

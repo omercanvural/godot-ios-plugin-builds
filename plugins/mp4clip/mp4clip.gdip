@@ -1,0 +1,17 @@
+[config]
+name="Mp4Clip"
+binary="mp4clip.xcframework"
+
+initialization="register_mp4clip_types"
+deinitialization="unregister_mp4clip_types"
+
+[dependencies]
+linked=[]
+embedded=[]
+system=["AVFoundation.framework", "CoreMedia.framework", "CoreVideo.framework"]
+
+capabilities=[]
+
+files=[]
+
+[plist]
